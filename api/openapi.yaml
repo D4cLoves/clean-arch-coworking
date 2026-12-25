@@ -28,6 +28,8 @@ paths:
                 $ref: "#/components/schemas/CreateBookingResponse"
         "400":
           description: Invalid input
+        "409":
+          description: The room already has an overlapping pending or paid booking
         "500":
           description: Internal server error
 

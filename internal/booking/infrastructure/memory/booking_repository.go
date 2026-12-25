@@ -23,12 +23,27 @@ func NewBookingRepository() *BookingRepository {
 	}
 }
 
+func (r *BookingRepository) FindByRoomID(_ context.Context, roomID uuid.UUID) ([]*domain.Booking, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var bookings []*domain.Booking
+	for _, b := range r.store {
+		if b.RoomID() == roomID {
+			snapshot := *b
+			bookings = append(bookings, &snapshot)
+		}
+	}
+	return bookings, nil
+}
+
 func (r *BookingRepository) Save(_ context.Context, booking *domain.Booking) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.store[booking.ID()] = booking
+	// Keep stored status independent of changes made by callers outside the lock.
+	snapshot := *booking
+	r.store[booking.ID()] = &snapshot
 	if booking.IdempotencyKey() != "" {
-		r.idempotencyKeys[booking.IdempotencyKey()] = booking
+		r.idempotencyKeys[booking.IdempotencyKey()] = &snapshot
 	}
 	return nil
 }
@@ -40,7 +55,8 @@ func (r *BookingRepository) FindByID(_ context.Context, id uuid.UUID) (*domain.B
 	if !ok {
 		return nil, domain.ErrBookingNotFound
 	}
-	return booking, nil
+	snapshot := *booking
+	return &snapshot, nil
 }
 
 func (r *BookingRepository) FindByIdempotencyKey(_ context.Context, key string) (*domain.Booking, error) {
@@ -50,5 +66,6 @@ func (r *BookingRepository) FindByIdempotencyKey(_ context.Context, key string) 
 	if !ok {
 		return nil, domain.ErrBookingNotFound
 	}
-	return booking, nil
+	snapshot := *booking
+	return &snapshot, nil
 }

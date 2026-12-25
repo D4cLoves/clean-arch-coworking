@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -12,31 +13,23 @@ import (
 
 type Service struct {
 	repo          BookingRepo
-	bus           EventBus
 	domainService *domain.BookingDomainService
 	uow           UnitOfWork
 	logger        *slog.Logger
 }
 
 func NewService(
-	Repo BookingRepo,
-	EventBus EventBus,
-	AvailabilityChecker AvailabilityChecker,
-	PriceCalculator PriceCalculator,
-	UnitOfWork UnitOfWork,
-	Logger *slog.Logger,
+	repo BookingRepo,
+	checker AvailabilityChecker,
+	priceCalculator PriceCalculator,
+	uow UnitOfWork,
+	logger *slog.Logger,
 ) *Service {
-	domainService := domain.NewBookingDomainService(
-		AvailabilityChecker,
-		PriceCalculator,
-	)
-
 	return &Service{
-		repo:          Repo,
-		bus:           EventBus,
-		domainService: domainService,
-		uow:           UnitOfWork,
-		logger:        Logger,
+		repo:          repo,
+		domainService: domain.NewBookingDomainService(checker, priceCalculator),
+		uow:           uow,
+		logger:        logger,
 	}
 }
 
@@ -45,22 +38,25 @@ func (s *Service) CreateBooking(ctx context.Context, input CreateBookingInput) (
 		return uuid.Nil, fmt.Errorf("invalid input: %w", err)
 	}
 
-	existing, err := s.repo.FindByIdempotencyKey(ctx, input.IdempotencyKey)
-	if err == nil && existing != nil {
-		s.logger.Info("idempotent booking request, returning existing",
-			"booking_id", existing.ID(),
-			"idempotency_key", input.IdempotencyKey,
-		)
-		return existing.ID(), nil
-	}
-
 	slot, err := domain.NewDateRange(input.From, input.To)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("invalid booking period: %w", err)
 	}
 
 	var bookingID uuid.UUID
-	err = s.uow.Execute(ctx, func(repo BookingRepo, eventStore EventStore) error {
+	var reused bool
+	err = s.uow.Execute(ctx, func(repo BookingRepo) error {
+		// A concurrent retry must see the first request's save before checking the slot.
+		existing, err := repo.FindByIdempotencyKey(ctx, input.IdempotencyKey)
+		if err != nil && !errors.Is(err, domain.ErrBookingNotFound) {
+			return fmt.Errorf("find booking by idempotency key: %w", err)
+		}
+		if existing != nil {
+			bookingID = existing.ID()
+			reused = true
+			return nil
+		}
+
 		booking, err := s.domainService.CreateValidatedBooking(
 			ctx,
 			input.RoomID,
@@ -90,6 +86,10 @@ func (s *Service) CreateBooking(ctx context.Context, input CreateBookingInput) (
 		return uuid.Nil, err
 	}
 
+	if reused {
+		s.logger.Info("idempotent booking request, returning existing", "booking_id", bookingID)
+		return bookingID, nil
+	}
 	s.logger.Info("booking created",
 		"booking_id", bookingID,
 		"room_id", input.RoomID,
@@ -129,7 +129,7 @@ func (s *Service) ConfirmPayment(ctx context.Context, input ConfirmPaymentInput)
 		return fmt.Errorf("invalid input: %w", err)
 	}
 
-	err := s.uow.Execute(ctx, func(repo BookingRepo, eventStore EventStore) error {
+	err := s.uow.Execute(ctx, func(repo BookingRepo) error {
 		booking, err := repo.FindByID(ctx, input.BookingID)
 		if err != nil {
 			return fmt.Errorf("find booking: %w", err)
@@ -161,6 +161,38 @@ func (s *Service) ConfirmPayment(ctx context.Context, input ConfirmPaymentInput)
 	s.logger.Info("payment confirmed",
 		"booking_id", input.BookingID,
 		"transaction_id", input.TransactionID,
+	)
+	return nil
+}
+
+func (s *Service) CancelBooking(ctx context.Context, id uuid.UUID) error {
+	err := s.uow.Execute(ctx, func(repo BookingRepo) error {
+		booking, err := repo.FindByID(ctx, id)
+		if err != nil {
+			return fmt.Errorf("find booking: %w", err)
+		}
+
+		if err := booking.Cancel(); err != nil {
+			return fmt.Errorf("cancel booking: %w", err)
+		}
+
+		if err := repo.Save(ctx, booking); err != nil {
+			return fmt.Errorf("save booking: %w", err)
+		}
+
+		return nil
+	})
+
+	if err != nil {
+		s.logger.Error("failed to cancel booking",
+			"booking_id", id,
+			"error", err,
+		)
+		return err
+	}
+
+	s.logger.Info("booking cancelled",
+		"booking_id", id,
 	)
 	return nil
 }

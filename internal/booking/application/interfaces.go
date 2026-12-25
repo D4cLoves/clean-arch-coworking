@@ -3,14 +3,15 @@ package application
 import (
 	"context"
 
-	"github.com/google/uuid"
 	"github.com/example/coworking/internal/booking/domain"
+	"github.com/google/uuid"
 )
 
 type BookingService interface {
 	CreateBooking(ctx context.Context, input CreateBookingInput) (uuid.UUID, error)
 	GetBooking(ctx context.Context, id uuid.UUID) (*BookingResponse, error)
 	ConfirmPayment(ctx context.Context, input ConfirmPaymentInput) error
+	CancelBooking(ctx context.Context, id uuid.UUID) error
 }
 
 type BookingRepo interface {
@@ -20,7 +21,7 @@ type BookingRepo interface {
 }
 
 type EventBus interface {
-	Publish(ctx context.Context, events []domain.Event) error
+	Publish(ctx context.Context, id uuid.UUID, event domain.Event) error
 }
 
 type PaymentGateway interface {
@@ -36,7 +37,7 @@ type PriceCalculator interface {
 }
 
 type UnitOfWork interface {
-	Execute(ctx context.Context, fn func(BookingRepo, EventStore) error) error
+	Execute(ctx context.Context, fn func(BookingRepo) error) error
 }
 
 type EventStore interface {

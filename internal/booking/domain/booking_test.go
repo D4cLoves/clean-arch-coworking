@@ -96,3 +96,18 @@ func TestConfirmPayment_AlreadyPaid(t *testing.T) {
 		t.Errorf("expected ErrWrongState, got %v", err)
 	}
 }
+
+func TestBooking_Cancel_Success(t *testing.T) {
+	slot := validSlot(t)
+	booking, _ := domain.NewBooking(uuid.New(), uuid.New(), slot, domain.NewMoney(100, "USD"))
+
+	err := booking.Cancel()
+
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if booking.Status() != domain.Cancelled {
+		t.Errorf("expected status Cancelled, got %v", booking.Status())
+	}
+}

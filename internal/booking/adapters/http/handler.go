@@ -26,6 +26,7 @@ func NewRouter(svc application.BookingService, logger *slog.Logger) http.Handler
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /bookings", h.CreateBooking)
 	mux.HandleFunc("GET /bookings/{id}", h.GetBooking)
+	mux.HandleFunc("POST /bookings/{id}/cancel", h.Cancel)
 
 	// Apply middleware chain: Recovery -> Logger -> RequestID -> mux
 	var handler http.Handler = mux
@@ -86,6 +87,22 @@ func (h *BookingHandler) CreateBooking(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"id": id.String()})
 }
 
+// CancelBoking handles POST /bookings.
+func (h *BookingHandler) Cancel(w http.ResponseWriter, r *http.Request) {
+	bookingID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid booking id", http.StatusBadRequest)
+		return
+	}
+
+	if err := h.svc.CancelBooking(r.Context(), bookingID); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // GetBooking handles GET /bookings/{id}.
 func (h *BookingHandler) GetBooking(w http.ResponseWriter, r *http.Request) {
 	rawID := r.PathValue("id")
@@ -109,10 +126,13 @@ func writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, domain.ErrInvalidRange), errors.Is(err, domain.ErrInvalidTransaction):
 		http.Error(w, err.Error(), http.StatusBadRequest)
-	case errors.Is(err, domain.ErrWrongState):
+	case errors.Is(err, domain.ErrWrongState), errors.Is(err, domain.ErrRoomUnavailable):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, domain.ErrBookingNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, domain.ErrBookingAlreadyPaid),
+		errors.Is(err, domain.ErrAlreadyCancelled):
+		http.Error(w, err.Error(), http.StatusConflict)
 	default:
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}

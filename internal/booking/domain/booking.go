@@ -15,15 +15,15 @@ const (
 )
 
 type Booking struct {
-	id              uuid.UUID
-	roomID          uuid.UUID
-	userID          uuid.UUID
-	slot            DateRange
-	price           Money
-	status          BookingStatus
-	events          []Event
-	idempotencyKey  string
-	transactionID   string
+	id             uuid.UUID
+	roomID         uuid.UUID
+	userID         uuid.UUID
+	slot           DateRange
+	price          Money
+	status         BookingStatus
+	events         []Event
+	idempotencyKey string
+	transactionID  string
 }
 
 func NewBooking(roomID, userID uuid.UUID, slot DateRange, price Money) (*Booking, error) {
@@ -42,13 +42,32 @@ func NewBooking(roomID, userID uuid.UUID, slot DateRange, price Money) (*Booking
 	return b, nil
 }
 
+func RestoreBooking(
+	id, roomID, userID uuid.UUID,
+	slot DateRange,
+	price Money,
+	status BookingStatus,
+	idempotencyKey, transactionID string,
+) *Booking {
+	return &Booking{
+		id:             id,
+		roomID:         roomID,
+		userID:         userID,
+		slot:           slot,
+		price:          price,
+		status:         status,
+		idempotencyKey: idempotencyKey,
+		transactionID:  transactionID,
+	}
+}
+
 func (b *Booking) ID() uuid.UUID         { return b.id }
-func (b *Booking) RoomID() uuid.UUID      { return b.roomID }
-func (b *Booking) UserID() uuid.UUID      { return b.userID }
-func (b *Booking) Slot() DateRange        { return b.slot }
-func (b *Booking) Price() Money           { return b.price }
-func (b *Booking) Status() BookingStatus  { return b.status }
-func (b *Booking) TransactionID() string  { return b.transactionID }
+func (b *Booking) RoomID() uuid.UUID     { return b.roomID }
+func (b *Booking) UserID() uuid.UUID     { return b.userID }
+func (b *Booking) Slot() DateRange       { return b.slot }
+func (b *Booking) Price() Money          { return b.price }
+func (b *Booking) Status() BookingStatus { return b.status }
+func (b *Booking) TransactionID() string { return b.transactionID }
 
 func (b *Booking) ConfirmPayment(txID string) error {
 	if strings.TrimSpace(txID) == "" {
@@ -83,4 +102,20 @@ func (b *Booking) PullEvents() []Event {
 
 func (b *Booking) raise(e Event) {
 	b.events = append(b.events, e)
+}
+
+func (b *Booking) Cancel() error {
+	switch b.status {
+	case Paid:
+		return ErrBookingAlreadyPaid
+	case Cancelled:
+		return ErrAlreadyCancelled
+	case Pending:
+
+		b.status = Cancelled
+		b.raise(BookingCancelled{BookingID: b.id.String()})
+	default:
+		return ErrWrongState
+	}
+	return nil
 }
